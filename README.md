@@ -230,6 +230,18 @@ As três consultas previstas estão disponíveis no menu:
 
 A opção 9 realiza duas consultas indexadas: primeiro no índice de acessos e depois no índice de produtos.
 
+## Uso de inteligência artificial
+
+- **Qual IA foi usada:** GitHub Copilot, utilizando o Copilot SDK no Visual Studio Code.
+- **Qual versão:** Luna 5.6 do GPT.
+- **Em qual etapa:** codificação e implementação.
+- **Finalidade:** auxiliar na implementação e revisão do código, dos índices, das buscas, das inserções, das remoções, das extensões, da reconstrução e dos testes.
+
+- **Qual IA foi usada:** OpenAI Codex.
+- **Qual versão:** Sol 6.1.
+- **Em qual etapa:** organização do trabalho.
+- **Finalidade:** auxiliar na organização das etapas, na interpretação dos requisitos e na revisão da documentação.
+
 ## Hipóteses
 
 - Produtos da mesma marca podem possuir preços diferentes.
