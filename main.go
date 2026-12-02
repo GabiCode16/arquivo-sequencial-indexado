@@ -1,7 +1,6 @@
 package main
 
 import (
-	"asi/core"
 	"bufio"
 	"errors"
 	"fmt"
@@ -10,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"asi/core"
+	"asi/indices"
 )
 
 // Opções de navegação do menu e configurações de formatação do console.
@@ -32,7 +34,16 @@ const (
 	textPad             = " \x00"
 )
 
+var arvoreBMaisProdutos *indices.BPTree
+
 func main() {
+	var err error
+	arvoreBMaisProdutos, err = core.CarregarArvoreBProdutos()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Não foi possível carregar o índice B+ de produtos: %v\n", err)
+		return
+	}
+
 	entrada := bufio.NewScanner(os.Stdin)
 
 	for {

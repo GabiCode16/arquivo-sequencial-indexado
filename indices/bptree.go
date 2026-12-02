@@ -4,7 +4,8 @@ const ordem = 3
 
 type nodoBPTree struct {
 	tamanho int
-	chaves  [2 * ordem]int
+	chaves  [2 * ordem]int64
+	offsets [2 * ordem]int64
 	filhos  [2*ordem + 1]*nodoBPTree
 	pai     *nodoBPTree
 }
@@ -18,17 +19,17 @@ func novoNodo() *nodoBPTree {
 	return &nodoBPTree{}
 }
 
-func contemChave(no *nodoBPTree, chave int) bool {
+func contemChave(no *nodoBPTree, chave int64) (int64, bool) {
 	for i := 0; no != nil && i < no.tamanho; i++ {
 		if no.chaves[i] == chave {
-			return true
+			return no.offsets[i], true
 		}
 	}
-	return false
+	return 0, false
 }
 
-// Buscar procura uma chave na árvore.
-func (arvore *BPTree) Buscar(chave int) bool {
+// Buscar procura uma chave e retorna seu offset no arquivo de dados.
+func (arvore *BPTree) Buscar(chave int64) (int64, bool) {
 	no := arvore.raiz
 
 	for no != nil && no.filhos[0] != nil {
@@ -41,9 +42,9 @@ func (arvore *BPTree) Buscar(chave int) bool {
 	return contemChave(no, chave)
 }
 
-// Inserir adiciona uma chave e retorna false se ela já estiver na árvore.
-func (arvore *BPTree) Inserir(chave int) bool {
-	if arvore.Buscar(chave) {
+// Inserir adiciona uma chave e seu offset; retorna false se ela já existir.
+func (arvore *BPTree) Inserir(chave, offset int64) bool {
+	if _, existe := arvore.Buscar(chave); existe {
 		return false
 	}
 
@@ -52,6 +53,7 @@ func (arvore *BPTree) Inserir(chave int) bool {
 		arvore.raiz = novoNodo()
 		arvore.raiz.tamanho = 1
 		arvore.raiz.chaves[0] = chave
+		arvore.raiz.offsets[0] = offset
 		return true
 	}
 
@@ -64,7 +66,7 @@ func (arvore *BPTree) Inserir(chave int) bool {
 	}
 
 	if no.tamanho == 2*ordem {
-		arvore.dividirNodo(no, chave, nil)
+		arvore.dividirNodo(no, chave, offset, nil)
 		return true
 	}
 
@@ -74,18 +76,22 @@ func (arvore *BPTree) Inserir(chave int) bool {
 	}
 	for j := no.tamanho; j > i; j-- {
 		no.chaves[j] = no.chaves[j-1]
+		no.offsets[j] = no.offsets[j-1]
 	}
 	no.chaves[i] = chave
+	no.offsets[i] = offset
 	no.tamanho++
 	return true
 }
 
-func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) {
-	var chaves [2*ordem + 1]int
+func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave, offset int64, extra *nodoBPTree) {
+	var chaves [2*ordem + 1]int64
+	var offsets [2*ordem + 1]int64
 	var filhos [2*ordem + 2]*nodoBPTree
 
 	for i := 0; i < no.tamanho; i++ {
 		chaves[i] = no.chaves[i]
+		offsets[i] = no.offsets[i]
 	}
 	for i := 0; i <= no.tamanho; i++ {
 		filhos[i] = no.filhos[i]
@@ -94,10 +100,12 @@ func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) 
 	i := no.tamanho - 1
 	for i >= 0 && chaves[i] > chave {
 		chaves[i+1] = chaves[i]
+		offsets[i+1] = offsets[i]
 		filhos[i+2] = filhos[i+1]
 		i--
 	}
 	chaves[i+1] = chave
+	offsets[i+1] = offset
 	filhos[i+2] = extra
 
 	eFolha := no.filhos[0] == nil
@@ -108,6 +116,7 @@ func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) 
 	no.filhos = [2*ordem + 1]*nodoBPTree{}
 	for i := 0; i < ordem; i++ {
 		no.chaves[i] = chaves[i]
+		no.offsets[i] = offsets[i]
 		no.filhos[i] = filhos[i]
 	}
 	no.filhos[ordem] = filhos[ordem]
@@ -116,6 +125,7 @@ func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) 
 		novo.tamanho = ordem + 1
 		for i := 0; i <= ordem; i++ {
 			novo.chaves[i] = chaves[ordem+i]
+			novo.offsets[i] = offsets[ordem+i]
 			novo.filhos[i] = filhos[ordem+i]
 		}
 		novo.filhos[ordem+1] = filhos[2*ordem+1]
@@ -152,7 +162,7 @@ func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) 
 		novo.pai = pai
 		arvore.raiz = pai
 	} else if pai.tamanho == 2*ordem {
-		arvore.dividirNodo(pai, chavePromovida, novo)
+		arvore.dividirNodo(pai, chavePromovida, 0, novo)
 	} else {
 		i := pai.tamanho - 1
 		for i >= 0 && pai.chaves[i] > chavePromovida {
@@ -166,8 +176,8 @@ func (arvore *BPTree) dividirNodo(no *nodoBPTree, chave int, extra *nodoBPTree) 
 	}
 }
 
-// Remover exclui uma chave e retorna false se ela não estiver na árvore.
-func (arvore *BPTree) Remover(chave int) bool {
+// Remover exclui uma chave e seu offset da árvore.
+func (arvore *BPTree) Remover(chave int64) bool {
 	no := arvore.raiz
 
 	for no != nil && no.filhos[0] != nil {
@@ -177,7 +187,7 @@ func (arvore *BPTree) Remover(chave int) bool {
 		}
 		no = no.filhos[i]
 	}
-	if !contemChave(no, chave) {
+	if _, existe := contemChave(no, chave); !existe {
 		return false
 	}
 
@@ -187,6 +197,7 @@ func (arvore *BPTree) Remover(chave int) bool {
 	}
 	for j := i; j < no.tamanho-1; j++ {
 		no.chaves[j] = no.chaves[j+1]
+		no.offsets[j] = no.offsets[j+1]
 	}
 	no.tamanho--
 	if i == 0 && no.tamanho > 0 {
@@ -250,11 +261,13 @@ func (arvore *BPTree) rebalancear(no *nodoBPTree) {
 	if esquerda.tamanho > ordem {
 		for i := direita.tamanho; i > 0; i-- {
 			direita.chaves[i] = direita.chaves[i-1]
+			direita.offsets[i] = direita.offsets[i-1]
 			direita.filhos[i+1] = direita.filhos[i]
 		}
 		direita.filhos[1] = direita.filhos[0]
 		if direita.filhos[0] == nil {
 			direita.chaves[0] = esquerda.chaves[esquerda.tamanho-1]
+			direita.offsets[0] = esquerda.offsets[esquerda.tamanho-1]
 		} else {
 			direita.chaves[0] = pai.chaves[posicaoPai]
 		}
@@ -277,6 +290,7 @@ func (arvore *BPTree) rebalancear(no *nodoBPTree) {
 	} else if direita.tamanho > ordem {
 		if direita.filhos[0] == nil {
 			esquerda.chaves[esquerda.tamanho] = direita.chaves[0]
+			esquerda.offsets[esquerda.tamanho] = direita.offsets[0]
 		} else {
 			esquerda.chaves[esquerda.tamanho] = pai.chaves[posicaoPai]
 		}
@@ -289,6 +303,7 @@ func (arvore *BPTree) rebalancear(no *nodoBPTree) {
 
 		for i = 0; i < direita.tamanho-1; i++ {
 			direita.chaves[i] = direita.chaves[i+1]
+			direita.offsets[i] = direita.offsets[i+1]
 			direita.filhos[i] = direita.filhos[i+1]
 		}
 
@@ -312,6 +327,9 @@ func (arvore *BPTree) rebalancear(no *nodoBPTree) {
 
 		for i = 0; i < direita.tamanho; i++ {
 			esquerda.chaves[esquerda.tamanho] = direita.chaves[i]
+			if eFolha {
+				esquerda.offsets[esquerda.tamanho] = direita.offsets[i]
+			}
 			esquerda.filhos[esquerda.tamanho] = direita.filhos[i]
 
 			if esquerda.filhos[esquerda.tamanho] != nil {
