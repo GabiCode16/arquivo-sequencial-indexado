@@ -12,6 +12,7 @@ O pré-processamento é feito em Python. As rotinas de leitura, validação e ge
 | Modelos binários, leitura e posicionamento | Implementados em `core/model.go` e `core/storage.go` |
 | Validação dos arquivos `.dat` | Implementada em `cmd/validador` |
 | Geração de índices parciais a cada 1.024 registros | Implementada em `cmd/indices` |
+| Índices em memória | B+tree esparsa de produtos e tabela hash de acessos em `indices` |
 | Consultas por ID | Implementadas com busca pelo índice parcial e com busca binária direta nos arquivos `.dat` |
 | Menu da aplicação | Implementado em `main.go` com as três consultas, inserção, remoção e exibição |
 | Busca de acessos, inserção, remoção lógica e manutenção por reconstrução no pacote `core` | Implementadas |
@@ -24,16 +25,22 @@ O pré-processamento é feito em Python. As rotinas de leitura, validação e ge
 ├── cmd/
 │   ├── indices/
 │   │   └── main.go          # Geração dos índices parciais
+│   ├── benchmark/
+│   │   └── main.go          # Medição e comparação dos índices em memória
 │   └── validador/
 │       └── main.go          # Validação sequencial dos arquivos .dat
 ├── core/
 │   ├── model.go            # Estruturas dos registros de dados e índices
+│   ├── memory_index.go     # Carregamento da B+tree esparsa de produtos
 │   ├── storage.go          # Abertura, criação, leitura binária, tamanho e Seek
 │   ├── index.go            # Buscas indexadas e consultas de relacionamento
 │   ├── direct_search.go    # Buscas binárias diretas nos arquivos .dat
 │   ├── queries.go          # Inserção, remoção lógica e reativação
 │   ├── display.go          # Exibição parcial ou total dos registros
 │   └── rebuild.go          # Reconstrução de dados, índices e extensões
+├── indices/
+│   ├── bptree.go           # B+tree de chaves e offsets
+│   └── hash.go             # Tabela hash de IDs de acesso
 ├── scripts/
 │   └── formatarDados.py    # Limpeza e conversão do CSV
 ├── .gitignore
@@ -112,6 +119,18 @@ As opções de pesquisa do menu são:
 - pesquisa binária direta de acesso no arquivo de dados.
 
 As quatro pesquisas exibem o tempo medido desde o início até o fim da operação de busca.
+
+### Avaliar índices em memória
+
+Execute o comando abaixo na raiz do projeto, com os arquivos `.dat` e os índices parciais já gerados:
+
+```powershell
+go run ./cmd/benchmark
+```
+
+O programa mede separadamente a criação da B+tree esparsa de produtos e da tabela hash de acessos. Para estabilizar a medição curta da B+tree, apresenta a média de 20 construções; a criação do hash é medida em uma passagem pelos dados. Em seguida, compara cinco consultas (ou todas as disponíveis, se houver menos): primeiro o índice parcial em arquivo e depois a B+tree em memória para as mesmas chaves; para acessos, compara a busca sequencial no arquivo com a tabela hash. As tabelas exibem a média por consulta.
+
+Por fim, mede o tempo total de inclusão e remoção de 100.000 chaves sintéticas na B+tree e de 1.000.000 na tabela hash, quantidade maior para reduzir o efeito da resolução do relógio nas operações mais rápidas. Esses testes alteram apenas os índices em memória, sem escrever nos arquivos `.dat` ou `.idx`. Os tempos variam conforme o equipamento, o sistema operacional e o cache de arquivos; execute novamente no ambiente da demonstração para obter os resultados a apresentar.
 
 ## Regras de preparação dos dados
 
