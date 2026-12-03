@@ -12,6 +12,7 @@ import (
 
 	"asi/core"
 	"asi/indices"
+	"asi/integridade"
 	"asi/internal/benchmark"
 )
 
@@ -163,6 +164,17 @@ func executarEtapa2() {
 	fmt.Println("| Índice | Tempo de criação |")
 	fmt.Printf("| B+tree esparsa de produtos | %s |\n", tempoArvore)
 	fmt.Printf("| Hash de usuários dos acessos (%d chaves) | %s |\n", hashAcessosUsuarios.Tamanho(), tempoHash)
+
+	fmt.Println("\n### Hash criptográfico SHA-256 dos arquivos")
+	fmt.Println("| Arquivo | SHA-256 |")
+	for _, caminho := range []string{core.ProdPath, core.AcessPath, core.ProdIdxPath, core.AcessIdxPath} {
+		digest, err := integridade.SHA256Arquivo(caminho)
+		if err != nil {
+			fmt.Printf("Não foi possível calcular SHA-256 de %s: %v\n", caminho, err)
+			return
+		}
+		fmt.Printf("| %s | %s |\n", caminho, digest)
+	}
 
 	if err := benchmark.CompareQueries(os.Stdout, arvoreBMaisProdutos, hashAcessosUsuarios); err != nil {
 		fmt.Printf("Não foi possível comparar as consultas: %v\n", err)

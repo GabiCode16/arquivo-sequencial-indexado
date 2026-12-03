@@ -122,7 +122,7 @@ As quatro pesquisas exibem o tempo medido desde o início até o fim da operaç�
 
 No menu principal, a opção 1 abre a Etapa 1 e mantém as operações já existentes de consulta, inserção, remoção e exibição dos registros. Essa etapa não foi substituída pelas novas comparações da Etapa 2.
 
-A opção 2 abre a Etapa 2, que passa a ser dedicada aos índices em memória e às medições exigidas pelo Trabalho II. Ao selecionar essa opção, o programa recarrega a B+tree de produtos e a tabela hash de usuários, mede o tempo de construção de ambos e executa cinco consultas pareadas: produtos pelo índice parcial em arquivo e pela B+tree em memória; acessos de usuário pela busca sequencial no arquivo e pela tabela hash. Os tempos médios são apresentados em tabelas comparativas. A Etapa 2 não altera os arquivos `.dat` ou `.idx`.
+A opção 2 abre a Etapa 2, dedicada aos índices em memória e às medições exigidas pelo Trabalho II. Ao selecionar essa opção, o programa recarrega a B+tree de produtos e a tabela hash de usuários, mede o tempo de construção, exibe os SHA-256 dos arquivos de dados e índices e executa cinco consultas pareadas: produtos pelo índice parcial em arquivo e pela B+tree em memória; acessos de usuário pela busca sequencial no arquivo e pela tabela hash. Os tempos médios são apresentados em tabelas comparativas. O SHA-256 é uma demonstração complementar de integridade e não substitui a tabela Hash em memória exigida pelo trabalho. A Etapa 2 não altera os arquivos `.dat` ou `.idx`.
 
 ### Avaliar índices em memória
 
