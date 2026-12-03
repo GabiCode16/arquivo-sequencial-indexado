@@ -2,9 +2,16 @@ package indices
 
 const capacidadeInicialHash = 17
 
+type LocalizacaoHash struct {
+	Offset     int64
+	Bloco      int64
+	EmExtensao bool
+}
+
 type entradaHash struct {
-	chave   int
-	proxima *entradaHash
+	chave        int64
+	localizacoes []LocalizacaoHash
+	proxima      *entradaHash
 }
 
 // TabelaHash representa um índice exaustivo em memória principal.
@@ -13,21 +20,21 @@ type TabelaHash struct {
 	tamanho int
 }
 
-// Buscar procura uma chave na tabela.
-func (tabela *TabelaHash) Buscar(chave int) bool {
+// Buscar retorna todas as localizações associadas a uma chave.
+func (tabela *TabelaHash) Buscar(chave int64) ([]LocalizacaoHash, bool) {
 	if len(tabela.baldes) == 0 {
-		return false
+		return nil, false
 	}
 	for entrada := tabela.baldes[tabela.indice(chave)]; entrada != nil; entrada = entrada.proxima {
 		if entrada.chave == chave {
-			return true
+			return append([]LocalizacaoHash(nil), entrada.localizacoes...), true
 		}
 	}
-	return false
+	return nil, false
 }
 
-// Inserir adiciona uma chave e retorna false se ela já estiver na tabela.
-func (tabela *TabelaHash) Inserir(chave int) bool {
+// Inserir adiciona uma localização à chave. Retorna false se a localização já existir.
+func (tabela *TabelaHash) Inserir(chave int64, localizacao LocalizacaoHash) bool {
 	if len(tabela.baldes) == 0 {
 		tabela.baldes = make([]*entradaHash, capacidadeInicialHash)
 	}
@@ -35,13 +42,20 @@ func (tabela *TabelaHash) Inserir(chave int) bool {
 	indice := tabela.indice(chave)
 	for entrada := tabela.baldes[indice]; entrada != nil; entrada = entrada.proxima {
 		if entrada.chave == chave {
-			return false
+			for _, existente := range entrada.localizacoes {
+				if existente == localizacao {
+					return false
+				}
+			}
+			entrada.localizacoes = append(entrada.localizacoes, localizacao)
+			return true
 		}
 	}
 
 	tabela.baldes[indice] = &entradaHash{
-		chave:   chave,
-		proxima: tabela.baldes[indice],
+		chave:        chave,
+		localizacoes: []LocalizacaoHash{localizacao},
+		proxima:      tabela.baldes[indice],
 	}
 	tabela.tamanho++
 	if tabela.tamanho*4 > len(tabela.baldes)*3 {
@@ -50,8 +64,8 @@ func (tabela *TabelaHash) Inserir(chave int) bool {
 	return true
 }
 
-// Remover exclui uma chave e retorna false se ela não estiver na tabela.
-func (tabela *TabelaHash) Remover(chave int) bool {
+// Remover exclui uma chave e seu offset; retorna false se ela não estiver na tabela.
+func (tabela *TabelaHash) Remover(chave int64) bool {
 	if len(tabela.baldes) == 0 {
 		return false
 	}
@@ -78,8 +92,8 @@ func (tabela *TabelaHash) Tamanho() int {
 	return tabela.tamanho
 }
 
-func (tabela *TabelaHash) indice(chave int) int {
-	return int(uint(chave) % uint(len(tabela.baldes)))
+func (tabela *TabelaHash) indice(chave int64) int {
+	return int(uint64(chave) % uint64(len(tabela.baldes)))
 }
 
 func (tabela *TabelaHash) redimensionar(capacidade int) {
