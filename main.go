@@ -35,12 +35,18 @@ const (
 )
 
 var arvoreBMaisProdutos *indices.BPTree
+var hashAcessosUsuarios *indices.TabelaHash
 
 func main() {
 	var err error
 	arvoreBMaisProdutos, err = core.CarregarArvoreBProdutos()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Não foi possível carregar o índice B+ de produtos: %v\n", err)
+		return
+	}
+	hashAcessosUsuarios, err = core.CarregarHashAcessosUsuarios()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Não foi possível carregar o índice Hash de usuários: %v\n", err)
 		return
 	}
 
