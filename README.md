@@ -12,7 +12,7 @@ O pré-processamento é feito em Python. As rotinas de leitura, validação e ge
 | Modelos binários, leitura e posicionamento | Implementados em `core/model.go` e `core/storage.go` |
 | Validação dos arquivos `.dat` | Implementada em `cmd/validador` |
 | Geração de índices parciais a cada 1.024 registros | Implementada em `cmd/indices` |
-| Índices em memória | B+tree esparsa de produtos e tabela hash de acessos em `indices` |
+| Índices em memória | B+tree esparsa de produtos (ordem 128) e tabela hash de acessos em `indices` |
 | Consultas por ID | Implementadas com busca pelo índice parcial e com busca binária direta nos arquivos `.dat` |
 | Menu da aplicação | Implementado em `main.go` com as três consultas, inserção, remoção e exibição |
 | Busca de acessos, inserção, remoção lógica e manutenção por reconstrução no pacote `core` | Implementadas |
@@ -120,6 +120,10 @@ As opções de pesquisa do menu são:
 
 As quatro pesquisas exibem o tempo medido desde o início até o fim da operação de busca.
 
+No menu principal, a opção 1 abre a Etapa 1 e mantém as operações já existentes de consulta, inserção, remoção e exibição dos registros. Essa etapa não foi substituída pelas novas comparações da Etapa 2.
+
+A opção 2 abre a Etapa 2, que passa a ser dedicada aos índices em memória e às medições exigidas pelo Trabalho II. Ao selecionar essa opção, o programa recarrega a B+tree de produtos e a tabela hash de usuários, mede o tempo de construção de ambos e executa cinco consultas pareadas: produtos pelo índice parcial em arquivo e pela B+tree em memória; acessos de usuário pela busca sequencial no arquivo e pela tabela hash. Os tempos médios são apresentados em tabelas comparativas. A Etapa 2 não altera os arquivos `.dat` ou `.idx`.
+
 ### Avaliar índices em memória
 
 Execute o comando abaixo na raiz do projeto, com os arquivos `.dat` e os índices parciais já gerados:
@@ -128,9 +132,35 @@ Execute o comando abaixo na raiz do projeto, com os arquivos `.dat` e os índice
 go run ./cmd/benchmark
 ```
 
-O programa mede separadamente a criação da B+tree esparsa de produtos e da tabela hash de acessos. Para estabilizar a medição curta da B+tree, apresenta a média de 20 construções; a criação do hash é medida em uma passagem pelos dados. Em seguida, compara cinco consultas (ou todas as disponíveis, se houver menos): primeiro o índice parcial em arquivo e depois a B+tree em memória para as mesmas chaves; para acessos, compara a busca sequencial no arquivo com a tabela hash. As tabelas exibem a média por consulta.
+A B+tree usa ordem 128 como estimativa para uma página de 4.096 bytes. Como cada par chave/offset ocupa 16 bytes em disco, essa configuração comporta até 256 pares por nó. A quantidade real de elementos por nó pode ser menor durante divisões e remoções.
 
-Por fim, mede o tempo total de inclusão e remoção de 100.000 chaves sintéticas na B+tree e de 1.000.000 na tabela hash, quantidade maior para reduzir o efeito da resolução do relógio nas operações mais rápidas. Esses testes alteram apenas os índices em memória, sem escrever nos arquivos `.dat` ou `.idx`. Os tempos variam conforme o equipamento, o sistema operacional e o cache de arquivos; execute novamente no ambiente da demonstração para obter os resultados a apresentar.
+O programa mede separadamente a criação da B+tree esparsa de produtos e da tabela hash de usuários dos acessos. Para estabilizar a medição curta da B+tree, apresenta a média de 20 construções; a criação do hash é medida pelo carregador usado pela aplicação. Em seguida, compara cinco consultas (ou todas as disponíveis, se houver menos): primeiro o índice parcial em arquivo e depois a B+tree em memória para as mesmas chaves; para acessos, escolhe IDs de usuário e compara uma varredura sequencial dos arquivos principal e de extensão com a tabela hash, que retorna todas as localizações ativas daquele usuário. As tabelas exibem a média por consulta.
+
+Por fim, mede o tempo total de inclusão e remoção de 100.000 chaves sintéticas na B+tree e de 1.000.000 de usuários sintéticos na tabela hash, quantidade maior para reduzir o efeito da resolução do relógio nas operações mais rápidas. Após essas alterações sintéticas, mede também o tempo de reconstrução completa de cada índice em memória a partir dos arquivos `.dat`. Esses testes alteram apenas os índices em memória, sem escrever nos arquivos `.dat` ou `.idx`. A saída completa é exibida no terminal e gravada automaticamente em `resultados/benchmark.md` e `resultados/benchmark.csv`. O CSV usa colunas para categoria, índice, chave, operação, tempo em nanossegundos e tempo legível. Os tempos variam conforme o equipamento, o sistema operacional e o cache de arquivos; execute novamente no ambiente da demonstração para obter os resultados a apresentar.
+
+## Índices em memória
+
+### B+tree de produtos
+
+- Estrutura: B+tree mantida em memória para a chave de ordenação `ProductID`.
+- Página estimada: 4.096 bytes.
+- Ordem: 128. Um par chave/offset ocupa 16 bytes no arquivo: 8 bytes para `ProductID` e 8 bytes para o offset.
+- Capacidade máxima: até 256 pares chave/offset por nó, pois a implementação usa arrays de `2 * ordem`.
+- Conteúdo das folhas: pares `ProductID`/offset relativo em `produtos.dat`, inclusive os registros inseridos em extensões.
+- Conteúdo dos nós internos: chaves separadoras e ponteiros para os nós filhos.
+- Operações: busca, inserção, remoção, divisão de nós e atualização dos ponteiros do pai.
+- Justificativa: a ordem foi definida como estimativa para uma página de 4.096 bytes. Como os nós são estruturas em memória, essa estimativa não define o tamanho físico real dos arquivos.
+
+### Tabela hash de usuários
+
+- Estrutura: tabela hash exaustiva sobre `UserID` no arquivo de acessos.
+- Chave: `UserID`, que não é a chave de ordenação dos dados.
+- Valor: uma lista com todas as localizações do usuário no arquivo principal ou em arquivos de extensão.
+- Capacidade inicial: 17 baldes.
+- Função hash: resto da divisão inteira da chave pelo número atual de baldes.
+- Resolução de colisões: encadeamento separado, em que cada balde aponta para uma lista encadeada de entradas.
+- Crescimento: ao exceder fator de carga 75%, a capacidade passa a `2 * capacidade_anterior + 1` e todas as entradas são redistribuídas.
+- Operações: busca, inserção de novas localizações, remoção de usuário e redimensionamento.
 
 ## Regras de preparação dos dados
 

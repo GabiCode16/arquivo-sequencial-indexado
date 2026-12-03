@@ -1,8 +1,7 @@
 package main
 
 import (
-	"bufio"
-	"errors"
+	"encoding/csv"
 	"fmt"
 	"io"
 	"math"
@@ -11,28 +10,23 @@ import (
 
 	"asi/core"
 	"asi/indices"
+	"asi/internal/benchmark"
 )
 
 const (
-	queryCount          = 5
-	diskQueryIterations = 100
-	memoryIterations    = 1000000
-	treeBuildIterations = 20
-	treeMutationCount   = 100000
-	hashMutationCount   = 1000000
+	treeBuildIterations   = 20
+	treeRebuildIterations = 20
+	hashRebuildIterations = 5
+	treeMutationCount     = 100000
+	hashMutationCount     = 1000000
 )
 
 var benchmarkSink uint64
 
-type produtoSample struct {
-	id     int64
-	offset int64
-}
-
 type acessoIndex struct {
 	hash      *indices.TabelaHash
 	activeIDs []int64
-	maxID     int64
+	maxUserID int64
 	duration  time.Duration
 }
 
@@ -49,246 +43,65 @@ func buildProductBPlusTree() (*indices.BPTree, time.Duration, error) {
 	return tree, time.Since(start) / treeBuildIterations, nil
 }
 
-func buildAccessHash() (result acessoIndex, err error) {
+func buildAccessHash() (acessoIndex, error) {
 	start := time.Now()
-	arquivo, err := core.AbrirArquivo(core.AcessPath, core.ModR, false)
+	hash, err := core.CarregarHashAcessosUsuarios()
 	if err != nil {
-		return result, fmt.Errorf("abrir acessos para criar hash: %w", err)
+		return acessoIndex{}, fmt.Errorf("criar hash de usuários: %w", err)
 	}
-	defer func() {
-		if closeErr := arquivo.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("fechar acessos: %w", closeErr))
-		}
-		result.duration = time.Since(start)
-	}()
-
-	tamanho := core.ObterTamanhoArquivo(arquivo)
-	if tamanho < 0 || tamanho%core.AcessSize != 0 {
-		return result, fmt.Errorf("tamanho do arquivo de acessos inválido")
+	result := acessoIndex{hash: hash, duration: time.Since(start)}
+	result.activeIDs, err = benchmark.ActiveUserIDs()
+	if err != nil {
+		return acessoIndex{}, fmt.Errorf("selecionar usuários para consulta: %w", err)
 	}
-	result.hash = &indices.TabelaHash{}
-	for {
-		record, readErr := core.LerLinhaAcesso(arquivo.Reader())
-		if errors.Is(readErr, io.EOF) {
-			break
+	for _, userID := range result.activeIDs {
+		if userID > result.maxUserID {
+			result.maxUserID = userID
 		}
-		if readErr != nil {
-			return result, fmt.Errorf("ler acesso para criar hash: %w", readErr)
-		}
-		if record.EventID > result.maxID {
-			result.maxID = record.EventID
-		}
-		if record.Excluido {
-			continue
-		}
-		key := int(record.EventID)
-		if int64(key) != record.EventID {
-			return result, fmt.Errorf("ID de evento %d não cabe no tipo int da tabela hash", record.EventID)
-		}
-		if !result.hash.Inserir(key) {
-			return result, fmt.Errorf("ID de evento duplicado no hash: %d", record.EventID)
-		}
-		result.activeIDs = append(result.activeIDs, record.EventID)
 	}
 	return result, nil
 }
 
-func loadProductSamples() ([]produtoSample, int64, error) {
-	indice, err := core.AbrirArquivo(core.ProdIdxPath, core.ModR, false)
-	if err != nil {
-		return nil, 0, fmt.Errorf("abrir índice parcial de produtos: %w", err)
-	}
-	defer indice.Close()
+func readProductMetadata() (int64, int64, int64, error) {
 	dados, err := core.AbrirArquivo(core.ProdPath, core.ModR, false)
 	if err != nil {
-		return nil, 0, fmt.Errorf("abrir produtos para selecionar consultas: %w", err)
-	}
-	defer dados.Close()
-
-	tamanho := core.ObterTamanhoArquivo(indice)
-	if tamanho < 0 || tamanho%core.IdxSize != 0 {
-		return nil, 0, fmt.Errorf("tamanho do índice parcial de produtos inválido")
-	}
-	entries := tamanho / core.IdxSize
-	if entries == 0 {
-		return nil, 0, fmt.Errorf("índice parcial de produtos vazio")
-	}
-
-	active := make([]produtoSample, 0, int(entries))
-	for position := int64(0); position < entries; position++ {
-		entry, err := core.LerLinhaProdutoIdx(indice.Reader())
-		if err != nil {
-			return nil, 0, fmt.Errorf("ler entrada %d do índice parcial: %w", position, err)
-		}
-		if entry.Offset < 0 || entry.Offset%core.ProdSize != 0 {
-			return nil, 0, fmt.Errorf("offset inválido na entrada %d do índice parcial", position)
-		}
-		if _, err := core.SeekStart(dados, entry.Offset); err != nil {
-			return nil, 0, fmt.Errorf("posicionar produto no offset %d: %w", entry.Offset, err)
-		}
-		record, err := core.LerLinhaProduto(dados.Reader())
-		if err != nil {
-			return nil, 0, fmt.Errorf("ler produto no offset %d: %w", entry.Offset, err)
-		}
-		if record.ProductID != entry.ProductID {
-			return nil, 0, fmt.Errorf("índice parcial inconsistente no offset %d", entry.Offset)
-		}
-		if !record.Excluido {
-			active = append(active, produtoSample{id: entry.ProductID, offset: entry.Offset})
-		}
-	}
-	positions := samplePositions(len(active))
-	samples := make([]produtoSample, 0, len(positions))
-	for _, position := range positions {
-		samples = append(samples, active[position])
-	}
-	return samples, entries, nil
-}
-
-func samplePositions(size int) []int {
-	count := size
-	if count > queryCount {
-		count = queryCount
-	}
-	positions := make([]int, 0, count)
-	for i := 0; i < count; i++ {
-		position := 0
-		if count > 1 {
-			position = i * (size - 1) / (count - 1)
-		}
-		positions = append(positions, position)
-	}
-	return positions
-}
-
-func sampleAccessIDs(ids []int64) []int64 {
-	positions := samplePositions(len(ids))
-	samples := make([]int64, 0, len(positions))
-	for _, position := range positions {
-		samples = append(samples, ids[position])
-	}
-	return samples
-}
-
-func measureProductQueries(samples []produtoSample, tree *indices.BPTree) error {
-	fmt.Println("\n### Produtos: índice parcial em arquivo versus B+tree em memória (média por consulta)")
-	fmt.Println("| ID do produto | Índice parcial | B+tree |")
-	for _, sample := range samples {
-		var record core.ProdutoRecord
-		start := time.Now()
-		for i := 0; i < diskQueryIterations; i++ {
-			found, message := core.BuscarProdutoPorID(sample.id, &record)
-			if !found || record.ProductID != sample.id {
-				return fmt.Errorf("consulta pelo índice parcial do produto %d falhou: %s", sample.id, message)
-			}
-		}
-		fileDuration := time.Since(start) / diskQueryIterations
-
-		start = time.Now()
-		for i := 0; i < memoryIterations; i++ {
-			offset, found := tree.Buscar(sample.id)
-			if !found || offset != sample.offset {
-				return fmt.Errorf("consulta B+tree do produto %d retornou offset inconsistente", sample.id)
-			}
-			benchmarkSink += uint64(offset)
-		}
-		treeDuration := time.Since(start) / memoryIterations
-		fmt.Printf("| %d | %d ns | %d ns |\n", sample.id, fileDuration.Nanoseconds(), treeDuration.Nanoseconds())
-	}
-	return nil
-}
-
-func searchAccessExhaustive(id int64) (bool, error) {
-	arquivo, err := core.AbrirArquivo(core.AcessPath, core.ModR, false)
-	if err != nil {
-		return false, fmt.Errorf("abrir acessos para busca exaustiva: %w", err)
-	}
-	defer arquivo.Close()
-
-	tamanho := core.ObterTamanhoArquivo(arquivo)
-	if tamanho < 0 || tamanho%core.AcessSize != 0 {
-		return false, fmt.Errorf("tamanho do arquivo de acessos inválido")
-	}
-	reader := bufio.NewReader(arquivo.Reader())
-	for {
-		record, readErr := core.LerLinhaAcesso(reader)
-		if errors.Is(readErr, io.EOF) {
-			return false, nil
-		}
-		if readErr != nil {
-			return false, fmt.Errorf("ler acesso na busca exaustiva: %w", readErr)
-		}
-		if record.EventID == id {
-			return !record.Excluido, nil
-		}
-		if record.EventID > id {
-			return false, nil
-		}
-	}
-}
-
-func measureAccessQueries(samples []int64, hash *indices.TabelaHash) error {
-	fmt.Println("\n### Acessos: busca exaustiva no arquivo versus hash em memória (média por consulta)")
-	fmt.Println("| ID do evento | Busca exaustiva | Hash |")
-	for _, id := range samples {
-		start := time.Now()
-		for i := 0; i < diskQueryIterations; i++ {
-			found, err := searchAccessExhaustive(id)
-			if err != nil {
-				return err
-			}
-			if !found {
-				return fmt.Errorf("busca exaustiva não encontrou acesso ativo %d", id)
-			}
-		}
-		diskDuration := time.Since(start) / diskQueryIterations
-
-		start = time.Now()
-		for i := 0; i < memoryIterations; i++ {
-			if !hash.Buscar(int(id)) {
-				return fmt.Errorf("hash não encontrou acesso %d", id)
-			}
-			benchmarkSink += uint64(id)
-		}
-		hashDuration := time.Since(start) / memoryIterations
-		fmt.Printf("| %d | %d ns | %d ns |\n", id, diskDuration.Nanoseconds(), hashDuration.Nanoseconds())
-	}
-	return nil
-}
-
-func readProductMetadata() (int64, int64, error) {
-	dados, err := core.AbrirArquivo(core.ProdPath, core.ModR, false)
-	if err != nil {
-		return 0, 0, fmt.Errorf("abrir produtos para os testes de alteração: %w", err)
+		return 0, 0, 0, fmt.Errorf("abrir produtos para os testes de alteração: %w", err)
 	}
 	defer dados.Close()
 
 	tamanho := core.ObterTamanhoArquivo(dados)
 	if tamanho <= 0 || tamanho%core.ProdSize != 0 {
-		return 0, 0, fmt.Errorf("tamanho do arquivo de produtos inválido")
+		return 0, 0, 0, fmt.Errorf("tamanho do arquivo de produtos inválido")
 	}
 	if _, err := core.SeekStart(dados, tamanho-core.ProdSize); err != nil {
-		return 0, 0, fmt.Errorf("posicionar último produto: %w", err)
+		return 0, 0, 0, fmt.Errorf("posicionar último produto: %w", err)
 	}
-	record, err := core.LerLinhaProduto(dados.Reader())
+	ultimo, err := core.LerLinhaProduto(dados.Reader())
 	if err != nil {
-		return 0, 0, fmt.Errorf("ler último produto: %w", err)
+		return 0, 0, 0, fmt.Errorf("ler último produto: %w", err)
 	}
-	return record.ProductID, tamanho, nil
+	if _, err := core.SeekStart(dados, 0); err != nil {
+		return 0, 0, 0, fmt.Errorf("posicionar primeiro produto: %w", err)
+	}
+	primeiro, err := core.LerLinhaProduto(dados.Reader())
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("ler primeiro produto: %w", err)
+	}
+	return ultimo.ProductID, tamanho, primeiro.ProductID, nil
 }
 
 func measureMutations(
+	saida io.Writer,
+	csvSaida *csv.Writer,
 	tree *indices.BPTree,
 	hash *indices.TabelaHash,
-	maxProductID, productFileSize, maxAccessID int64,
-	productProbe produtoSample,
-	accessProbe int64,
+	maxProductID, productFileSize, maxUserID int64,
+	productProbeID int64,
+	productProbeOffset int64,
+	userProbe int64,
 ) error {
-	if maxProductID > math.MaxInt64-treeMutationCount || maxAccessID > math.MaxInt64-hashMutationCount {
+	if maxProductID > math.MaxInt64-treeMutationCount || maxUserID > math.MaxInt64-hashMutationCount {
 		return fmt.Errorf("não há espaço para gerar chaves de teste abaixo de MaxInt64")
-	}
-	if maxAccessID > int64(^uint(0)>>1)-hashMutationCount {
-		return fmt.Errorf("IDs sintéticos não cabem no tipo int da tabela hash")
 	}
 	initialHashSize := hash.Tamanho()
 
@@ -309,8 +122,8 @@ func measureMutations(
 		}
 	}
 	treeDeleteDuration := time.Since(start)
-	if offset, found := tree.Buscar(productProbe.id); !found || offset != productProbe.offset {
-		return fmt.Errorf("B+tree perdeu a chave original %d após as alterações", productProbe.id)
+	if offset, found := tree.Buscar(productProbeID); !found || offset != productProbeOffset {
+		return fmt.Errorf("B+tree perdeu a chave original %d após as alterações", productProbeID)
 	}
 	if _, found := tree.Buscar(maxProductID + 1); found {
 		return fmt.Errorf("B+tree manteve uma chave sintética após a remoção")
@@ -318,9 +131,9 @@ func measureMutations(
 
 	start = time.Now()
 	for i := int64(1); i <= hashMutationCount; i++ {
-		key := int(maxAccessID + i)
-		if !hash.Inserir(key) {
-			return fmt.Errorf("hash rejeitou a inclusão de acesso sintético %d", maxAccessID+i)
+		key := maxUserID + i
+		if !hash.Inserir(key, indices.LocalizacaoHash{Offset: i}) {
+			return fmt.Errorf("hash rejeitou a inclusão de usuário sintético %d", key)
 		}
 		benchmarkSink += uint64(key)
 	}
@@ -331,9 +144,9 @@ func measureMutations(
 
 	start = time.Now()
 	for i := int64(1); i <= hashMutationCount; i++ {
-		key := int(maxAccessID + i)
+		key := maxUserID + i
 		if !hash.Remover(key) {
-			return fmt.Errorf("hash não removeu acesso sintético %d", maxAccessID+i)
+			return fmt.Errorf("hash não removeu usuário sintético %d", key)
 		}
 		benchmarkSink += uint64(key)
 	}
@@ -341,34 +154,90 @@ func measureMutations(
 	if hash.Tamanho() != initialHashSize {
 		return fmt.Errorf("tamanho do hash incoerente após remoções de teste")
 	}
-	if !hash.Buscar(int(accessProbe)) {
-		return fmt.Errorf("hash perdeu a chave original %d após as alterações", accessProbe)
+	if _, found := hash.Buscar(userProbe); !found {
+		return fmt.Errorf("hash perdeu o usuário original %d após as alterações", userProbe)
 	}
-	if hash.Buscar(int(maxAccessID + 1)) {
+	if _, found := hash.Buscar(maxUserID + 1); found {
 		return fmt.Errorf("hash manteve uma chave sintética após a remoção")
 	}
 
-	fmt.Println("\n### Alteração dos índices em memória")
-	fmt.Printf("| Índice | Inclusão | Remoção |\n")
-	fmt.Printf("| B+tree de produtos (%d chaves) | %s | %s |\n", treeMutationCount, treeInsertDuration, treeDeleteDuration)
-	fmt.Printf("| Hash de acessos (%d chaves) | %s | %s |\n", hashMutationCount, hashInsertDuration, hashDeleteDuration)
-	fmt.Println("\nAs chaves de teste são sintéticas e as alterações não modificam os arquivos .dat ou .idx.")
+	start = time.Now()
+	var err error
+	var rebuiltTree *indices.BPTree
+	for i := 0; i < treeRebuildIterations; i++ {
+		rebuiltTree, err = core.CarregarArvoreBProdutos()
+		if err != nil {
+			return fmt.Errorf("recriar B+tree de produtos após alterações: %w", err)
+		}
+	}
+	treeRebuildDuration := time.Since(start) / treeRebuildIterations
+	if offset, found := rebuiltTree.Buscar(productProbeID); !found || offset != productProbeOffset {
+		return fmt.Errorf("B+tree recriada perdeu a chave original %d", productProbeID)
+	}
+
+	start = time.Now()
+	var rebuiltHash *indices.TabelaHash
+	for i := 0; i < hashRebuildIterations; i++ {
+		rebuiltHash, err = core.CarregarHashAcessosUsuarios()
+		if err != nil {
+			return fmt.Errorf("recriar hash de usuários após alterações: %w", err)
+		}
+	}
+	hashRebuildDuration := time.Since(start) / hashRebuildIterations
+	if _, found := rebuiltHash.Buscar(userProbe); !found {
+		return fmt.Errorf("hash recriado perdeu o usuário original %d", userProbe)
+	}
+
+	fmt.Fprintln(saida, "\n### Alteração e recriação dos índices em memória")
+	fmt.Fprintln(saida, "| Índice | Inclusão | Remoção | Reconstrução completa |")
+	fmt.Fprintf(saida, "| B+tree de produtos (%d chaves) | %s | %s | %s |\n", treeMutationCount, treeInsertDuration, treeDeleteDuration, treeRebuildDuration)
+	fmt.Fprintf(saida, "| Hash de acessos (%d chaves) | %s | %s | %s |\n", hashMutationCount, hashInsertDuration, hashDeleteDuration, hashRebuildDuration)
+	fmt.Fprintln(saida, "\nAs chaves de teste são sintéticas e as alterações não modificam os arquivos .dat ou .idx. A reconstrução completa recarrega os índices em memória a partir dos arquivos.")
+	if csvSaida != nil {
+		for _, linha := range [][]string{
+			{"alteracao_B+tree", "B+tree", "", "inclusao", fmt.Sprintf("%d", treeInsertDuration.Nanoseconds()), treeInsertDuration.String()},
+			{"alteracao_B+tree", "B+tree", "", "remocao", fmt.Sprintf("%d", treeDeleteDuration.Nanoseconds()), treeDeleteDuration.String()},
+			{"recriacao_B+tree", "B+tree", "", "reconstrucao_completa", fmt.Sprintf("%d", treeRebuildDuration.Nanoseconds()), treeRebuildDuration.String()},
+			{"alteracao_hash", "Hash", "", "inclusao", fmt.Sprintf("%d", hashInsertDuration.Nanoseconds()), hashInsertDuration.String()},
+			{"alteracao_hash", "Hash", "", "remocao", fmt.Sprintf("%d", hashDeleteDuration.Nanoseconds()), hashDeleteDuration.String()},
+			{"recriacao_hash", "Hash", "", "reconstrucao_completa", fmt.Sprintf("%d", hashRebuildDuration.Nanoseconds()), hashRebuildDuration.String()},
+		} {
+			if err := csvSaida.Write(linha); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
 func run() error {
+	if err := os.MkdirAll("resultados", 0755); err != nil {
+		return fmt.Errorf("criar diretório de resultados: %w", err)
+	}
+	arquivo, err := os.Create("resultados/benchmark.md")
+	if err != nil {
+		return fmt.Errorf("criar arquivo de resultados: %w", err)
+	}
+	defer arquivo.Close()
+
+	arquivoCSV, err := os.Create("resultados/benchmark.csv")
+	if err != nil {
+		return fmt.Errorf("criar arquivo CSV de resultados: %w", err)
+	}
+	defer arquivoCSV.Close()
+	csvSaida := csv.NewWriter(arquivoCSV)
+	defer csvSaida.Flush()
+	if err := writeCSVHeader(csvSaida); err != nil {
+		return err
+	}
+
+	saida := io.MultiWriter(os.Stdout, arquivo)
+	fmt.Fprintln(saida, "# Resultados do benchmark dos índices")
+
 	tree, treeDuration, err := buildProductBPlusTree()
 	if err != nil {
 		return err
 	}
-	productSamples, productIndexEntries, err := loadProductSamples()
-	if err != nil {
-		return err
-	}
-	if len(productSamples) == 0 {
-		return fmt.Errorf("não há entradas no índice parcial de produtos")
-	}
-
 	accesses, err := buildAccessHash()
 	if err != nil {
 		return err
@@ -377,31 +246,45 @@ func run() error {
 		return fmt.Errorf("o arquivo não contém acessos ativos para indexar")
 	}
 
-	fmt.Println("### Criação dos índices em memória")
-	fmt.Println("| Índice | Registros/chaves | Tempo de criação |")
-	fmt.Printf("| B+tree esparsa de produtos | %d | %s |\n", productIndexEntries, treeDuration)
-	fmt.Printf("| Hash de acessos | %d | %s |\n", accesses.hash.Tamanho(), accesses.duration)
-
-	if err := measureProductQueries(productSamples, tree); err != nil {
+	fmt.Fprintln(saida, "## Criação dos índices em memória")
+	fmt.Fprintln(saida, "| Índice | Tempo de criação |")
+	fmt.Fprintf(saida, "| B+tree esparsa de produtos | %s |\n", treeDuration)
+	fmt.Fprintf(saida, "| Hash de usuários dos acessos (%d chaves) | %s |\n", accesses.hash.Tamanho(), accesses.duration)
+	if err := csvSaida.Write([]string{"criacao", "B+tree", "", "construcao", fmt.Sprintf("%d", treeDuration.Nanoseconds()), treeDuration.String()}); err != nil {
 		return err
 	}
-	if err := measureAccessQueries(sampleAccessIDs(accesses.activeIDs), accesses.hash); err != nil {
+	if err := csvSaida.Write([]string{"criacao", "Hash", fmt.Sprintf("%d", accesses.hash.Tamanho()), "construcao", fmt.Sprintf("%d", accesses.duration.Nanoseconds()), accesses.duration.String()}); err != nil {
 		return err
 	}
 
-	maxProductID, productFileSize, err := readProductMetadata()
+	if err := benchmark.CompareQueriesCSV(saida, csvSaida, tree, accesses.hash); err != nil {
+		return err
+	}
+
+	maxProductID, productFileSize, productProbeID, err := readProductMetadata()
 	if err != nil {
 		return err
 	}
 	return measureMutations(
+		saida,
+		csvSaida,
 		tree,
 		accesses.hash,
 		maxProductID,
 		productFileSize,
-		accesses.maxID,
-		productSamples[0],
+		accesses.maxUserID,
+		productProbeID,
+		0,
 		accesses.activeIDs[0],
 	)
+}
+
+func writeCSVHeader(csvSaida *csv.Writer) error {
+	return csvSaida.Write([]string{"categoria", "indice", "chave", "operacao", "tempo_ns", "tempo_legivel"})
+}
+
+func writeCSVRow(csvSaida *csv.Writer, row []string) error {
+	return csvSaida.Write(row)
 }
 
 func main() {

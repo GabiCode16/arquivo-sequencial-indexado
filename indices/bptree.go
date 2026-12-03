@@ -1,6 +1,6 @@
 package indices
 
-const ordem = 3
+const ordem = 128
 
 type nodoBPTree struct {
 	tamanho int

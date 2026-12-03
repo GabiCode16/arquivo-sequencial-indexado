@@ -12,6 +12,7 @@ import (
 
 	"asi/core"
 	"asi/indices"
+	"asi/internal/benchmark"
 )
 
 // Opções de navegação do menu e configurações de formatação do console.
@@ -27,9 +28,12 @@ const (
 	optProdAcess        = "9"
 	optBuscaDiretaProd  = "10"
 	optBuscaDiretaAcess = "11"
+	optEtapa1           = "1"
+	optEtapa2           = "2"
 	optExit             = "0"
 	idBase              = 10
 	idBits              = 64
+	treeBuildIterations = 20
 	floatBits           = 64
 	textPad             = " \x00"
 )
@@ -54,6 +58,34 @@ func main() {
 
 	for {
 		fmt.Println("\n=== Arquivo Sequencial-Indexado ===")
+		fmt.Printf("%s - Etapa 1\n", optEtapa1)
+		fmt.Printf("%s - Etapa 2: Comparar consultas dos índices\n", optEtapa2)
+		fmt.Printf("%s - Sair\n", optExit)
+		fmt.Print("Opção: ")
+
+		if !entrada.Scan() {
+			if err := entrada.Err(); err != nil {
+				fmt.Fprintf(os.Stderr, "Erro ao ler opção: %v\n", err)
+			}
+			return
+		}
+
+		switch strings.TrimSpace(entrada.Text()) {
+		case optEtapa1:
+			executarEtapa1(entrada)
+		case optEtapa2:
+			executarEtapa2()
+		case optExit:
+			return
+		default:
+			fmt.Println("Opção inválida.")
+		}
+	}
+}
+
+func executarEtapa1(entrada *bufio.Scanner) {
+	for {
+		fmt.Println("\n=== Etapa 1 ===")
 		fmt.Printf("%s - Consultar produto por ID\n", optProd)
 		fmt.Printf("%s - Inserir produto\n", optInsProd)
 		fmt.Printf("%s - Remover produto\n", optRemProd)
@@ -65,7 +97,7 @@ func main() {
 		fmt.Printf("%s - Consultar produto associado a acesso\n", optProdAcess)
 		fmt.Printf("%s - Pesquisa binária direta de produto\n", optBuscaDiretaProd)
 		fmt.Printf("%s - Pesquisa binária direta de acesso\n", optBuscaDiretaAcess)
-		fmt.Printf("%s - Sair\n", optExit)
+		fmt.Printf("%s - Voltar ao menu principal\n", optExit)
 		fmt.Print("Opção: ")
 
 		if !entrada.Scan() {
@@ -103,7 +135,37 @@ func main() {
 		default:
 			fmt.Println("Opção inválida.")
 		}
+	}
+}
 
+func executarEtapa2() {
+	var err error
+	inicio := time.Now()
+	for i := 0; i < treeBuildIterations; i++ {
+		arvoreBMaisProdutos, err = core.CarregarArvoreBProdutos()
+		if err != nil {
+			fmt.Printf("Não foi possível carregar a B+tree de produtos: %v\n", err)
+			return
+		}
+	}
+	tempoArvore := time.Since(inicio) / treeBuildIterations
+
+	inicio = time.Now()
+	hashAcessosUsuarios, err = core.CarregarHashAcessosUsuarios()
+	tempoHash := time.Since(inicio)
+	if err != nil {
+		fmt.Printf("Não foi possível carregar a Hash de usuários: %v\n", err)
+		return
+	}
+
+	fmt.Println("\n=== Etapa 2: criação e comparação dos índices ===")
+	fmt.Println("### Criação dos índices em memória")
+	fmt.Println("| Índice | Tempo de criação |")
+	fmt.Printf("| B+tree esparsa de produtos | %s |\n", tempoArvore)
+	fmt.Printf("| Hash de usuários dos acessos (%d chaves) | %s |\n", hashAcessosUsuarios.Tamanho(), tempoHash)
+
+	if err := benchmark.CompareQueries(os.Stdout, arvoreBMaisProdutos, hashAcessosUsuarios); err != nil {
+		fmt.Printf("Não foi possível comparar as consultas: %v\n", err)
 	}
 }
 
