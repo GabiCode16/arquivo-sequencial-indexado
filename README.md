@@ -122,7 +122,7 @@ As quatro pesquisas exibem o tempo medido desde o início até o fim da operaç�
 
 No menu principal, a opção 1 abre a Etapa 1 e mantém as operações já existentes de consulta, inserção, remoção e exibição dos registros. Essa etapa não foi substituída pelas novas comparações da Etapa 2.
 
-A opção 2 abre a Etapa 2, dedicada aos índices em memória e às medições exigidas pelo Trabalho II. Ao selecionar essa opção, o programa recarrega a B+tree de produtos e a tabela hash de usuários, mede o tempo de construção, exibe os SHA-256 dos arquivos de dados e índices e executa cinco consultas pareadas: produtos pelo índice parcial em arquivo e pela B+tree em memória; acessos de usuário pela busca sequencial no arquivo e pela tabela hash. Os tempos médios são apresentados em tabelas comparativas. O SHA-256 é uma demonstração complementar de integridade e não substitui a tabela Hash em memória exigida pelo trabalho. A Etapa 2 não altera os arquivos `.dat` ou `.idx`.
+A opção 2 abre a Etapa 2 no menu. Ela recarrega a B+tree de produtos e a tabela Hash de usuários, mede o tempo de construção, exibe os SHA-256 dos arquivos de dados e índices e executa cinco consultas pareadas: busca pelo índice parcial em arquivo e pela B+tree para os mesmos produtos; busca sequencial nos acessos e pela Hash para os mesmos usuários. Os tempos médios são apresentados em tabelas comparativas. O SHA-256 é complementar e não substitui a Hash em memória. Essa opção não altera os arquivos `.dat` ou `.idx`.
 
 ### Avaliar índices em memória
 
@@ -136,7 +136,7 @@ A B+tree usa ordem 128 como estimativa para uma página de 4.096 bytes. Como cad
 
 O programa mede separadamente a criação da B+tree esparsa de produtos e da tabela hash de usuários dos acessos. Para estabilizar a medição curta da B+tree, apresenta a média de 20 construções; a criação do hash é medida pelo carregador usado pela aplicação. Em seguida, compara cinco consultas (ou todas as disponíveis, se houver menos): primeiro o índice parcial em arquivo e depois a B+tree em memória para as mesmas chaves; para acessos, escolhe IDs de usuário e compara uma varredura sequencial dos arquivos principal e de extensão com a tabela hash, que retorna todas as localizações ativas daquele usuário. As tabelas exibem a média por consulta.
 
-Por fim, mede a inclusão e a remoção lógica de 10 registros binários válidos de produtos e 10 acessos nos arquivos reais, atualizando também os índices parciais em disco e a B+tree e a Hash em memória. Em seguida, mede o tempo de reconstrução completa de cada índice em memória a partir dos arquivos. Antes dessas operações, o benchmark cria cópias de segurança dos arquivos de dados, índices e extensões; ao terminar, restaura os originais e remove a cópia de segurança. Assim, os tempos representam operações reais sobre registros, sem deixar alterações de teste no dataset. A saída completa é exibida no terminal e gravada automaticamente em `resultados/benchmark.md` e `resultados/benchmark.csv`. O CSV usa colunas para categoria, índice, chave/quantidade, operação, tempo em nanossegundos e tempo legível. Os tempos variam conforme o equipamento, o sistema operacional e o cache de arquivos; execute novamente no ambiente da demonstração para obter os resultados a apresentar.
+Além das consultas, esse comando executa os testes de mutação exigidos pelo trabalho: inclui 10 registros reais de cada tipo, mede a remoção lógica desses registros e reconstrói a B+tree e a Hash a partir dos arquivos. Na inclusão, atualiza os índices parciais em disco quando um registro inicia um novo bloco e atualiza os índices em memória; na remoção lógica, marca os registros como excluídos e atualiza as estruturas em memória. A reconstrução da B+tree é medida pela média de 20 execuções e a da Hash pela média de 5. Antes das mutações, o benchmark faz cópias de segurança dos dados, índices e extensões; ao terminar, restaura os arquivos originais. Assim, as medições usam registros reais sem deixar alterações de teste no conjunto de dados. A saída é exibida no terminal e gravada em `resultados/benchmark.md` e `resultados/benchmark.csv`. O CSV contém categoria, índice, chave ou quantidade, operação, tempo em nanossegundos e tempo legível. Os tempos variam conforme o equipamento, o sistema operacional e o cache de arquivos; para a apresentação, execute novamente no ambiente em que os resultados serão demonstrados.
 
 ## Índices em memória
 
@@ -145,9 +145,10 @@ Por fim, mede a inclusão e a remoção lógica de 10 registros binários válid
 - Estrutura: B+tree mantida em memória para a chave de ordenação `ProductID`.
 - Página estimada: 4.096 bytes.
 - Ordem: 128. Um par chave/offset ocupa 16 bytes no arquivo: 8 bytes para `ProductID` e 8 bytes para o offset.
-- Capacidade máxima: até 256 pares chave/offset por nó, pois a implementação usa arrays de `2 * ordem`.
-- Conteúdo das folhas: pares `ProductID`/offset relativo em `produtos.dat`, inclusive os registros inseridos em extensões.
-- Conteúdo dos nós internos: chaves separadoras e ponteiros para os nós filhos.
+- Capacidade máxima: até 256 chaves por nó (`2 * ordem`); nas folhas, cada chave tem seu offset correspondente. Nós internos podem ter até 257 ponteiros para filhos.
+- Conteúdo das folhas: pares `ProductID`/offset dos registros amostrados no arquivo principal `produtos.dat`.
+- Carregamento inicial: a árvore recebe o primeiro produto de cada bloco de 1.024 registros. O carregador não percorre as extensões.
+- Conteúdo dos nós internos: chaves separadoras e ponteiros para os nós filhos; os offsets dos registros ficam nas folhas.
 - Operações: busca, inserção, remoção, divisão de nós e atualização dos ponteiros do pai.
 - Justificativa: a ordem foi definida como estimativa para uma página de 4.096 bytes. Como os nós são estruturas em memória, essa estimativa não define o tamanho físico real dos arquivos.
 
@@ -155,7 +156,7 @@ Por fim, mede a inclusão e a remoção lógica de 10 registros binários válid
 
 - Estrutura: tabela hash exaustiva sobre `UserID` no arquivo de acessos.
 - Chave: `UserID`, que não é a chave de ordenação dos dados.
-- Valor: uma lista com todas as localizações do usuário no arquivo principal ou em arquivos de extensão.
+- Valor: uma lista com todas as localizações ativas do usuário encontradas no arquivo principal ou em arquivos de extensão.
 - Capacidade inicial: 17 baldes.
 - Função hash: resto da divisão inteira da chave pelo número atual de baldes.
 - Resolução de colisões: encadeamento separado, em que cada balde aponta para uma lista encadeada de entradas.
